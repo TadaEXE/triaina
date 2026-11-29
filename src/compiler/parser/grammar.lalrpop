@@ -1,0 +1,60 @@
+use crate::common::trit::{Trit, TritVector};
+use crate::common::gate::Gate;
+use crate::compiler::ast::*;
+use std::str::FromStr;
+
+grammar;
+
+GateKw = "gate";
+BlockKw = "block";
+WithKw = "with";
+NamespaceKw = "namespace";
+InKw = "in";
+OutKw = "out";
+RegisterKw = "register";
+ClockKw = "clock";
+InputKw = "input";
+OutputKw = "output";
+BenchKw = "bench";
+TestKw = "test";
+ScriptKw = "script";
+ExpectKw = "expect";
+UntilKw = "until";
+ImportKw = "import";
+
+pub Trit: Trit = {
+    "+" => Trit::Positive,
+    "-" => Trit::Negative,
+    "0" => Trit::Zero,
+    "u" => Trit::Unknown,
+    "z" => Trit::HighZ,
+    "e" => Trit::Error,
+};
+
+pub TritVector: TritVector =
+    <trits:Trit+> => TritVector { trits };
+
+GatePatternValue: GatePattern = {
+    "_" => GatePattern::Wildcard,
+    <Trit> => GatePattern::Trit(<>),
+};
+
+pub GatePattern: Vec<GatePattern> =
+    "(" <mut p:(<GatePatternValue> ",")*> <s:GatePatternValue> ")" => {
+        p.push(s);
+        p
+    };
+
+pub GateRow: GateRow = 
+    <pattern:GatePattern> ">>" <output:Trit> ";" => GateRow{ pattern, output };
+
+Identifier: String =
+    <name:r"[a-zA-Z_][a-zA-Z0-9_]*"> => name.to_owned();
+
+Integer: usize = 
+    r"[1-9][0-9]*" => usize::from_str(<>).unwrap();
+
+pub Gate: Gate =
+    GateKw "(" <arity:Integer> ")" <identifier:Identifier> "{" <rows:GateRow+> "}" => Gate{ arity, width, rows };
+
+
