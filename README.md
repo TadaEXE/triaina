@@ -4,31 +4,150 @@ Triaina is a declarative block-diagram language for balanced ternary circuits.
 
 ## Build
 
+Use a stable Rust toolchain with Cargo and Rust 2024 edition support.
+Run all commands from the repository root. Cargo generates the parser during the build.
+
 ```bash
-cmake -S . -B build
-cmake --build build
+cargo build --locked
 ```
 
 ## Run
 
+The native CLI builds as `target/debug/triaina`. From the repository root, try
+
 ```bash
+cargo run -- check examples/counter.tri
+cargo run -- run examples/counter.tri --ticks 101 --at 20:t+ --at 45:t0
+cargo run -- test examples/adder.tri
+```
+
+The counter starts at zero and changes on the first rising edge. Each record
+contains the completed tick, output label and resolved value.
+
+```text
+-1 Q 0
+25 Q +
+```
+
+- `check FILE` loads relative imports and compiles the program without simulation.
+- `run FILE` emits initialization and advances one tick by default. Use
+  `--bench NAME` to select among benches, `--ticks N` to execute ticks 0 through
+  N−1, and `--every-step` to include unchanged values. Repeat `--at TICK:KEYVALUE`
+  to schedule inputs. Use `--hz N` to pace tick starts at up to N per second.
+  Diagnostics go to stderr.
+- `test FILE` runs table and sequential tests, returning failure on mismatch.
+  `--limit N` bounds ticks per row or sequential test (default 1,000,000).
+
+### Example circuits
+
+Every top-level file in [examples/](examples/) includes a bench and tests.
+Use `cargo run -- tui examples/wildcards.tri` to explore a circuit or
+`cargo run -- test examples/wildcards.tri` to check its behavior.
+
+| Example | What to try |
+| --- | --- |
+| [Wildcards](examples/wildcards.tri) | Enter `a+` and `b-`, then `:s`. The first matching arm wins. |
+| [Full adder](examples/adder.tri) | Compare sum and carry after one and two ticks. |
+| [Counter](examples/counter.tri) | Watch a register sample on rising clock edges. |
+| [Latch](examples/latch.tri) | Step after `s+`, then after `s0`. The feedback loop holds its value. |
+| [Shared bus](examples/shared_bus.tri) | Drive opposite values to produce a runtime fault, then release one driver. |
+| [Vectors](examples/vectors.tri) | Reverse a vector and pad with released trits. |
+| [Adapter](examples/adapter.tri) | Follow the duplicated middle lane in `:graph`. |
+| [Pipeline](examples/pipeline.tri) | Enable `:watch` and edit the imported [gate](examples/lib/logic.tri). |
+
+The [faulty examples](examples/faulty/) each demonstrate a compile error.
+Run `cargo run -- check examples/faulty/shadowed_arm.tri` to see an explicit
+arm rejected after a wildcard. The first comment identifies the expected
+diagnostic. Run `cargo test -p triaina-cli --test cli examples` to verify both
+the working examples and the expected failures.
+
+### Terminal dashboard
+
+```bash
+cargo run -- tui examples/counter.tri
+```
+
+The dashboard opens paused at tick `-1`. Type `t+` and press **Enter**.
+The input appears under **NEXT**. Press **Tab** to commit it at tick 0,
+then type `:25` and press **Enter**. At tick 25, the first rising clock edge
+changes `Q` to `+`. The trace shows the latest tick on the right.
+
+| Control | Action |
+| --- | --- |
+| Space or F5 | Run or pause. Continuous playback defaults to 10 Hz. |
+| `:hz` or `:hz N` | Show the current rate or set it without pausing. For example, `:hz 50` targets 50 ticks per second. |
+| Tab, `:step` or `:s` | Advance one tick. |
+| `:advance N` or `:N` | Advance N ticks. Space interrupts a long advance. |
+| `:show` or `:ls` | Pause and inspect connected inputs, full output vectors and fault locations. |
+| F2 or `:graph` | Toggle the live circuit graph without changing playback. |
+| `:reload` | Recompile the entry file and its imports from disk. |
+| `:watch` | Toggle automatic reload on save. Watching starts off. |
+| `:reset` or `:r` | Return to initialization and clear queued manual inputs. |
+| F1, `:help` or `:?` | Pause and show input keys, trace symbols and shortcuts. |
+| ↑ / ↓ | Recall previous entries or scroll an open panel. |
+| PgUp / PgDn | Scroll signals. Hold Shift to scroll activity. |
+| Esc | Close a panel, clear the command bar or pause playback. |
+| `:quit` or `:q` | Exit and restore the terminal. |
+
+Press Enter after input records and colon commands. Use `--hz N` at startup or `:hz N` during a session to pace both playback and multi-tick advances. Rates must be whole numbers from 1 to 1,000,000,000 Hz. The dashboard retains the most recent
+160 ticks and 160 activity records. Use a terminal at least 42 columns wide
+and 13 rows tall. At 80 × 24 the shortcut panel is visible on the counter.
+
+`run FILE --interactive` opens the same dashboard when stdin and stdout are
+terminals. With redirected I/O it accepts line commands and prints plain text.
+For example, try `printf 't+\n:26\n:ls\n:q\n' | cargo run -- run examples/counter.tri --interactive`.
+
+### Live graph
+
+Type `:graph` in the dashboard. Each junction shows the contributing drivers
+on the left, the resolved trit in the middle and the consumers on the right.
+Branches represent shared wiring. Each vector lane has its own trit index.
+The selected driver's source location appears below the graph.
+
+Use ↑/↓ to select a branch, → to follow a gate or register to its output, and
+← to retrace your path. PgUp/PgDn move five rows. Step with Tab or run with
+Space as usual. F2 or `:graph` returns to the dashboard. The graph shows the
+flattened executable circuit, so transparent wiring adds no nodes.
+
+### Reloading source files
+
+Use `:reload` once or enable `:watch` to poll the entry file and its imports
+every 150 ms. Reload begins after one unchanged poll following an edit.
+Both commands also work in line-based interactive sessions.
+
+Successful reloads keep the bench name, rate and scheduled `--at` records.
+The simulation pauses at tick -1 with fresh state, history and graph.
+If compilation fails, the selected bench disappears or scheduled inputs become
+invalid, the previous simulation stays active. Use `:ls` to read the diagnostic.
+Save a fix while watching or run `:reload` again to retry.
+
+## Workspace
+
+The root library compiles in-memory documents and runs simulations. The CLI
+owns files and terminal I/O. See [architecture notes](ARCHITECTURE.md) for
+current limits and planned editor features. The LSP and Wasm adapters are stubs.
+Check the portable targets with
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo build --locked --target wasm32-unknown-unknown -p triaina -p triaina-lsp -p triaina-wasm
 ```
 
 ## Tests
 
+Run the full suite, including the parser and runtime integration tests.
+
 ```bash
-cmake -S . -B build -DBUILD_TESTING=ON
-cmake --build build --target triaina_tests
-ctest --test-dir build --output-on-failure
+cargo test --workspace --locked
 ```
 
 ## Triaina — Language Specification
 
-Triaina is a declarative functional block-diagram language for balanced ternary circuits. Gates define logic, blocks compose circuits, and connections carry signals between ports. The compiler fixes circuit topology and widths; the runtime evaluates affected computational nodes in discrete ticks. Feedback and registers can retain state across ticks.
+The compiler fixes topology and widths. The runtime evaluates gates and registers in discrete ticks.
 
 ### 1. Trits, vectors, and widths
 
-A **TritVector** has positive width. Each output-port trit has one of six states:
+A **TritVector** contains one or more trits. Each output trit drives one state.
 
 | State | Meaning |
 | --- | --- |
@@ -37,23 +156,45 @@ A **TritVector** has positive width. Each output-port trit has one of six states
 | `e` | Fault |
 | `z` | Released driver (high impedance) |
 
-Adjacent trit symbols form a vector literal, such as `+u0z`. A scalar is a width-one vector. `0` is actively driven.
+Quote vectors (`'+u0z'`, `'uu'`). Scalars accept either spelling (`z` or `'z'`). Zero actively drives the net.
 
-**Output ports** contribute six-state vectors to connections. **Connections** resolve these contributions to five-state vectors (`-`, `0`, `+`, `u`, `e`). **Input ports** read resolved connection values. Each trit position resolves independently; see §3. Block boundaries forward connections and preserve their attached drivers.
+Inputs read resolved values (§3), which exclude `z`.
 
-Ports specify fixed widths (`:4`), inferred widths (`:?`), or shared positive width parameters (`:?n`). Each block instance specializes its parameters independently. Literal widths, port declarations, register initializers, and named-connection annotations constrain width inference. An unresolved width is a compilation error. A shorter vector zero-extends on the left when connected to a wider destination; each added trit is `0`. Longer vectors require explicit selection.
+#### Width inference and explicit resizing
 
-`a % b` concatenates vectors in written order. The rightmost trit has index `0`. `v[i]` selects one trit; `v[lo:hi]` selects a nonempty half-open range, with result index `0` corresponding to `v[lo]`. Omitted bounds default to `0` and the width. `v[:-1]` reverses a vector.
+Widths must match exactly. Use `:4` for a fixed width, `:?` for an independent unknown, or `:#n` to bind and reuse a width within one block instance.
 
-Compile-time numeric expressions support integer literals, width parameters, parentheses, unary `+`/`-`, and binary `+ - * /`, evaluated as exact rationals. Widths, indices, and tick counts resolve to valid integers. Computed widths use `:(n + 1)`. Numeric and signal contexts determine whether a token such as `0` is an integer or a trit. Signal values do not determine widths or topology.
+**Metaprogramming** uses `#n` for parameters and `#(...)` for calculations such as `data[#(#n - 1)]`. Numeric literals and arithmetic inside directives need no wrapper.
 
-Identifiers follow `[A-Za-z_][A-Za-z_0-9]*`. Literal and identifier recognition follows longest-token rules; `u`, `e`, and `z` are reserved trit symbols.
+Propagate equalities across connections and shared parameters in either direction. Declarations, annotations, literals and register initializers supply widths. Evaluate expressions as operands become known. Reject conflicts and unresolved widths. Never solve backwards from `:#(#n + 1)` to `#n`.
+
+`a % b` concatenates in written order. `#repeat(value, count)` repeats the same wires. Counts must be nonnegative. Zero requires a nonempty enclosing concatenation. Pad explicitly with `z` for release or `0` for active zeros.
+
+```tri
+block(in data:#n, out bus:#m)
+pad_bus {
+  #assert(#m >= #n);
+  #repeat('z', #m - #n) % data >> bus;
+}
+```
+
+At width four, `'0+'` becomes `'zz0+'`.
+
+#### Indexing and compile-time expressions
+
+Apply Python indexing and slicing in **right-to-left index order**. Index zero is rightmost. Negative indices count from the other end. Slices clip bounds, exclude the stop and default to step one. The first selection becomes index zero. Reject out-of-range scalar indices, zero steps and empty slices.
+
+For `v = '+0-'`, `v[-1]` is `+`, `v[:-1]` is `'0-'`, and `v[::-1]` is `'-0+'`.
+
+Compile-time arithmetic uses exact rationals. Widths, indices, counts and ticks require integers. Division by zero and failed `#assert` comparisons are compile errors. Signals cannot determine topology.
+
+Identifiers match `[A-Za-z_][A-Za-z_0-9]*` case-sensitively. Reserve `u`, `e` and `z` as trits. Thus `uu` names a signal and `'uu'` denotes a vector. Context distinguishes numbers, keys and signals.
 
 ### 2. Gates
 
-A `gate(N)` defines a truth table with `N` inputs, where `N` is a positive compile-time integer. Each pattern position contains `-`, `0`, `+`, or `_`, where `_` matches any known logical trit. Rows apply in source order: wildcard rows assign still-unassigned combinations; explicit rows must identify an unassigned combination; every known input combination must be covered. An exhausted wildcard row is permitted.
+`gate(N)` takes a positive compile-time input count. Cover every combination of `-`, `0`, `+` in source order. Explicit rows must match an unassigned combination. Wildcards (`_`) assign all remaining matches, possibly none. Rows emit a known trit or `z`.
 
-A row may emit `-`, `0`, `+`, or `z`. Each gate occurrence in a chain creates one stateless computational node.
+Each gate stage is stateless and costs one tick. Use `>>` chains. Nested calls are invalid.
 
 ```tri
 gate(1) rot {
@@ -92,13 +233,11 @@ gate(1) pull_low {
 }
 ```
 
-Gates operate independently at each trit position, zero-extending shorter inputs to the greatest input width. Each input reads its connection's resolved five-state value. An `e` input yields `e`. For `u`, the gate evaluates all independent substitutions from `-`, `0`, `+`; a unanimous result is emitted, including `z`, and otherwise the result is `u`. An unknown trit does not correlate with another unknown trit.
-
-Gates are invoked as stages of `>>` chains, with one computational tick per gate stage. Nested gate-call syntax is not part of the language.
+Gates operate per trit across equal-width inputs and output. Any `e` yields `e`. Substitute all known values independently for each `u`. Emit a unanimous result (including `z`), otherwise `u`. Even `|a, a|` gives an equality gate two independent unknowns when `a` is unknown.
 
 ### 3. Chains, connections, and resolution
 
-A **chain** is an ordered, flat bundle of vectors. `>>` connects corresponding members to ports or into a component's ordered input interface. A vector is a one-member chain. Component ports use declaration order, and chain arity must match the target interface.
+A **chain** is a flat, ordered sequence of vectors. Bundles flatten recursively, including in adapters. If `@pair` has two members and `c` is a vector, `|@pair, c|` has three. `>>` matches members to ports in declaration order. Arity must match.
 
 ```tri
 block(in a:1, in b:1, out result:1)
@@ -112,11 +251,13 @@ join_pair {
 }
 ```
 
-Instance ports use `instance.in.N` and `instance.out.N`, numbered from zero; `instance.out` abbreviates the sole output. Every instantiated input port and declared block output is attached to a connection. An input port belongs to exactly one connection. Each connection may have multiple input and output endpoints. Wiring statements sharing an endpoint join the participating connections. Component input and output interfaces remain separate through computation.
+Address ports by name (`ff.in.clk`, `ff.out.q`) or zero-based position per direction (`ff.in.1`). `ff.out` abbreviates a sole output. Connect every instance input to exactly one net and every declared block output to a net.
+
+**Electrical nets** merge transitively per trit across shared endpoints and block boundaries. Ignore redundant links. Computation separates inputs from outputs. In `a >> x; a >> y; b >> y;`, opposite drives on `a` and `b` short the net. Both `x` and `y` read `e` at runtime.
 
 #### Inline adapters
 
-An adapter builds a new chain from members of the incoming chain. `$n` selects incoming member `n`, starting at zero. Entries may contain literals, `$n`, named connections and their members, or slices of these.
+Adapters rebuild chains from zero-based incoming members (`$n`), literals, named chains, their members and slices.
 
 ```tri
 block(in a:1, in b:1, in c:1, out x:1, out y:1)
@@ -127,11 +268,11 @@ adapter_demo {
 }
 ```
 
-Adapters select, reorder, duplicate, omit, or insert members through static wiring. They preserve driver identity, release, and provenance; duplicating a member shares its producer. Adapters introduce no computational tick.
+Reordering, omitting, inserting or duplicating members preserves driver identity, release and provenance.
 
 #### Named connections
 
-`>> @name` labels the current chain. The name is available throughout its enclosing scope, including in earlier statements. `@name` references the whole chain, `@name.0` its first member, and `@name.0[2]` trit index `2` of that member. Names have one declaration and arbitrary references.
+`>> @name` labels a chain once per scope. References may precede the declaration. Use `@name` for the chain, `@name.0` for its first member and `@name.0[2]` for that member's trit 2.
 
 ```tri
 block(in a:1, in b:1, out x:1, out y:1)
@@ -141,33 +282,29 @@ sharing_demo {
 }
 ```
 
-Annotations fix the widths of named chains: `@single:4` describes one width-four member; `@bus:(1, 4, 2)` describes three members. Width parameters and numeric width expressions are valid in annotations.
+Annotate one width (`@single:4`) or one per member (`@bus:(1, 4, 2)`). Parameters and computed widths are valid.
 
 ```tri
-block(in value:?n, out result:?n)
+block(in value:#n, out result:#n)
 forward {
-  value >> @signal:n >> result;
+  value >> @signal:#n >> result;
 }
 ```
 
 #### Trit-wise connection resolution
 
-Each connection has a statically determined width. Attached output ports contribute vectors of that width, with any required left zero-extension performed before resolution. **For each trit position independently**, the connection resolves its drivers as follows:
+Ignore released drivers (`z`). Apply the first matching rule per trit.
 
-1. Any `e` contribution or conflicting known active contributions yield `e`.
-2. Otherwise, any `u` contribution yields `u`.
-3. Otherwise, the agreeing known active contributions yield their common value.
-4. A connection whose contributions are all `z`, or which has no output contributors, yields `u`.
-
-A released `z` contributes no active drive. Multiple drivers are structurally valid; conflicts depend on runtime values. Contention diagnostics identify the drivers and affected trit positions. Resolution is part of connection propagation and adds no computational node or tick.
+1. Any `e` or conflicting known drives yield `e`.
+2. Any `u` yields `u`.
+3. Agreeing known drives yield their common value.
+4. An undriven net yields `u`.
 
 ```text
 Driver A:  +0-z
 Driver B:  z0+-
 Connection: +0e-
 ```
-
-A multi-driver circuit uses ordinary shared wiring:
 
 ```tri
 block(in enable_a:1, in enable_b:1, out bus:1)
@@ -177,11 +314,11 @@ shared_pull_low {
 }
 ```
 
-Both `pull_low` outputs contribute to the same connection. It resolves to `0` when either gate pulls low and to `u` when both release it.
+With known enables, either pull drives `0`. Two releases resolve to `u`. A simultaneous `u` or `e` overrides `0`.
 
 ### 4. Blocks and feedback
 
-A block defines reusable ports and a network of connections. `with(Type name, ...)` declares named instances of blocks or registers. Gates appear directly in chains. An anonymous block occurrence creates a new instance; references to a named instance share it. Definitions cannot instantiate themselves recursively.
+Each inline block creates a fresh instance. `with(Type name, ...)` declares reusable block or register instances. Recursive instantiation is invalid.
 
 ```tri
 block(in a:1, in b:1, in cin:1, out sum:1, out cout:1)
@@ -192,17 +329,7 @@ full_adder {
 }
 ```
 
-The compiler classifies flattened block graphs:
-
-| Class | Structure | Use |
-| --- | --- | --- |
-| Combinational | Acyclic, with no registers | Inline stages, named instances, table tests |
-| Feedback | Contains a cycle through computational nodes | Named instances, sequential tests |
-| Clocked | Contains a register transitively | Named instances, sequential tests |
-
-A block may be both clocked and feedback-containing. Register outputs break combinational dependency paths. Each instance has its own output-port state; named references share the same instance.
-
-Feedback connections preserve previous resolved values between ticks. For example, a gate can store a known value through self-feedback:
+Feedback uses ordinary scheduling. Sources and committed node outputs hold state. Nets resolve current contributions without delay.
 
 ```tri
 gate(2) latch_logic {
@@ -219,32 +346,40 @@ latch {
 }
 ```
 
-Driving `s` to `+` or `-` sets `q`; driving `s` to `0` holds its known value. From an unknown initial `q`, the latch remains unknown until a known set input arrives. Cyclic networks are valid and can continue changing on successive ticks.
+`+` and `-` set the latch. `0` holds its value, initially `u`.
 
 ### 5. Tick scheduler and registers
 
-**One tick is one scheduler step.** The compiled graph contains gate and register nodes connected by transparent wiring. A tick evaluates affected nodes once and commits their outputs simultaneously. Blocks expand into their component nodes. Wiring, concatenation, slicing, adapters, block port forwarding, and connection resolution add no computational tick.
+Blocks expand into gates and registers. Wiring, adapters, concatenation, slicing, forwarding and resolution cost no ticks.
 
-The scheduler maintains deduplicated **current** and **next** node queues. Tick `k` proceeds:
+**Tick -1** initializes bench and test inputs (default `0`), clocks (`-`), registers (their initializers), literals (constant) and gate outputs (`u`). Block ports add no drivers. Resolve nets, expose the snapshot and queue every gate for tick 0.
 
-1. Apply input events and clock transitions assigned to `k`, resolve affected connections, and enqueue consumers affected by changed input values.
-2. Evaluate each node in the current queue once against the same post-source connection snapshot. Registers with rising clock edges sample their data in this phase.
-3. Commit computed output-port values simultaneously, resolve affected connections trit-wise, and enqueue consumers for tick `k + 1` when their observed input values change.
-4. Emit post-tick output observations and advance the next tick index.
+1. Apply tick `k` inputs and clock edges. Resolve nets and queue affected consumers for this tick.
+2. Evaluate each queued node once against that snapshot. Rising-edge registers sample now.
+3. Commit simultaneously, resolve nets and queue affected consumers for tick `k + 1`.
+4. Emit observations and advance the tick.
 
-Only changes to **resolved five-state input values** schedule consumers. An output changing between `z` and another value need not schedule a consumer if the shared connection's resolved value stays the same. Provenance-only changes likewise do not schedule computation. Identical tick-indexed inputs yield identical results regardless of node evaluation order.
+Deduplicate both queues. Only resolved input changes schedule consumers, regardless of driver or provenance changes. Evaluation order cannot affect results.
 
-Initialization is the theoretical tick **`-1`**. Input endpoints use declared initial values (default `0`), clocks start at `-`, registers use their initializers, literals supply constant drivers, and gate outputs start as `u`. Connections resolve their initial contributions. Every gate enters the first evaluation queue. The host may observe the tick-`-1` snapshot; tick `0` performs the first evaluation. Known values propagate through successive gate stages over successive ticks.
+Empty queues await source events. Oscillators may run indefinitely. For `a >> rot >> rot >> result;` with `a` held at `+`:
 
-An empty queue remains idle until another source event; cyclic circuits may continue to schedule work indefinitely.
+| Tick | First gate | Result |
+| --- | --- | --- |
+| -1 | `u` | `u` |
+| 0 | `-` | `u` |
+| 1 | `-` | `0` |
+
+Block boundaries do not synchronize outputs. In `full_adder`, `cout` can change one tick before `sum` settles. Intermediate changes are observable.
 
 #### Clocks and registers
 
-`clock(50, 50) sys_clk;` defines a period of 50 ticks and a 50% duty cycle. Let `P` be the period and `D` the duty percentage. High and low phase lengths `H = P × D / 100` and `L = P − H` are positive integers. The first rising edge occurs at tick `L`, the first falling edge at tick `P`, and subsequent edges repeat each period.
+`clock(P, D)` takes a positive integer period and rational duty percentage (`0 < D < 100`). Both phase lengths must be positive integers at compile time. High lasts `H = P × D / 100`, low lasts `L = P − H`. Edges rise at `L` and fall at `P`, repeating every period.
 
-`register(initial)` has data input `instance.in.0`, clock input `instance.in.1`, and output `instance.out`. Its initializer fixes its data width. A rising clock edge from `-` to `+` samples the pre-commit resolved data value during that tick; all triggered registers commit simultaneously. The register retains its output between edges. Its initialized output may be `z`, and its input reads resolved five-state values.
+`register(initial)` fixes data width and initial output (possibly `z`). On a `-` to `+` edge at `in.1`, sample resolved data at `in.0`. Hold `out` between rising edges.
 
-A register clock input must have one identifiable clock-generator origin, forwarded through transparent connections, adapters, and block ports. A clock net with multiple output contributors or computational transformations is ineligible.
+Clock inputs require one unchanged trit from exactly one clock generator. Transparent routing, including `sys_clk[0]`, is valid.
+
+A same-tick source change reaches a register directly. An intervening gate still presents its previous output.
 
 ```tri
 gate(2) counter_logic {
@@ -268,7 +403,7 @@ with(register(0) state) {
 
 ### 6. Benches, I/O, and runtime control
 
-A **bench** is an execution entrypoint. It declares its input, output, and clock endpoints locally and wires them to a network. Endpoints are independent for each bench run.
+Each bench run creates fresh local inputs, outputs and clocks.
 
 ```tri
 bench("count") with(counter ff) {
@@ -276,23 +411,23 @@ bench("count") with(counter ff) {
   clock(50, 50) sys_clk;
   output("Q") q_out;
 
-  t_key >> ff.in.0;
-  sys_clk >> ff.in.1;
-  ff.out >> q_out;
+  t_key >> ff.in.t;
+  sys_clk >> ff.in.clk;
+  ff.out.q >> q_out;
 }
 ```
 
-`input('key') name;` defines a width-one source initialized to `0`. `input('key', initial) name;` defines a source initialized to the supplied TritVector, which fixes its width. Inputs can emit `z`. Keyboard records contain the key followed by exactly the source width's trit symbols and a newline, such as `t+`. Malformed records produce diagnostics without changing the input. Output endpoints infer their width and observe resolved connection values.
+Inputs default to a single `0`. An optional initializer fixes width and value, including `z`. Keys and output labels must each be unique. Keyboard records contain one key character, exactly one symbol per trit and a newline. Diagnose malformed records without changing state.
 
-`changes` output mode emits the tick-`-1` snapshot and subsequent value changes; `every_step` emits the tick-`-1` snapshot and a record after every tick. Records include the completed tick index, output name and value, and a deterministic ordering for simultaneous records. Output order follows declaration order. When multiple events target one input on a tick, the last event in source-record order wins.
+Outputs infer width and read resolved values. Both modes emit tick `-1`. Then `changes` reports only changes and `every_step` reports every tick. Emit tick, name and value in declaration order.
 
-The runtime API exposes single-tick advancement, advancement by a specified number of ticks, input injection, inspection of declared outputs, and diagnostic retrieval. Hosts may subscribe to output changes, start and pause paced execution, and inspect the completed tick index. An input arriving during a tick is assigned to a later tick boundary. Recorded tick-indexed inputs support deterministic replay.
+Events arriving mid-tick target the next unstarted tick. The last record per input per tick wins. Recording tick assignments enables deterministic replay.
 
-The host controls pacing in wall-clock time: a requested interval sets the minimum target between tick starts. Every tick completes fully, including when execution exceeds the requested interval. A minimal interactive terminal host provides watched outputs, fault diagnostics, input control, and step/advance commands. A visual editor can use the same runtime API.
+The runtime API supports stepping one or more ticks, injecting inputs, inspecting outputs, diagnostics and completed ticks, subscribing to changes and starting or pausing paced execution. The host sets a minimum target interval between tick starts. Overruns never interrupt a tick. The terminal host exposes stepping, inputs, watched outputs and faults.
 
 ### 7. Namespaces and imports
 
-Declarations may occupy the global namespace or explicit namespaces. Namespace syntax and lookup use C++-style qualification: `namespace logic { ... }`, nested `namespace outer::inner { ... }`, `logic::name`, and absolute `::logic::name`. Namespaces can be reopened. Unqualified lookup checks the current namespace and enclosing namespaces.
+Namespaces may nest and reopen. Unqualified lookup searches outward to global scope. Qualify names relatively (`logic::neg`) or absolutely (`::logic::neg`).
 
 ```tri
 namespace logic {
@@ -310,11 +445,11 @@ namespace circuits::demo {
 }
 ```
 
-`import "name.tri";` makes declarations from another file available within their namespaces. Imports are acyclic, and names are not re-exported. Duplicate qualified definitions and ambiguous references are diagnostics. Bench and test entrypoints are discoverable throughout the import closure; they are selected by the host or test runner, rather than instantiated as components.
+`import "name.tri";` resolves relative to the importing file. Load each canonical file once. Imports preserve namespaces without re-exporting names. Diagnose cycles, duplicate qualified definitions and ambiguous references. Hosts and runners select benches and tests across all reachable files. Circuits cannot instantiate them.
 
 ### 8. Tests
 
-**Table tests** construct a fresh instance of a combinational block for each input row, advance until its queue empties, and compare final outputs:
+**Table tests** require an acyclic, register-free flattened graph. For each row, initialize a fresh instance at tick `-1`, run until the queue empties and compare final outputs.
 
 ```tri
 test("full_adder table") full_adder {
@@ -325,7 +460,7 @@ test("full_adder table") full_adder {
 }
 ```
 
-**Sequential tests** run through an inclusive final tick. Their `script` entries create local input sources and assign values on numbered ticks; local clock and output declarations behave like bench endpoints. `expect` lists post-tick output changes and excludes the tick-`-1` snapshot.
+**Sequential tests** include the final tick. Each scripted source starts at zero. Its first written assignment fixes the width for all assignments. Clocks and outputs follow bench rules.
 
 ```tri
 test("counter steps") until 100 with(counter ff) {
@@ -340,19 +475,84 @@ test("counter steps") until 100 with(counter ff) {
   sys_clk >> ff.in.1;
   ff.out >> q_out;
   expect {
-    25: Q +;
+    25: q_out +;
   }
 }
 ```
 
-Expectations compare emitted changes under `changes` mode. Mismatch diagnostics identify the endpoint, tick, expected value, and actual value. Test tools may capture a trace and insert the resulting expectations. Compilation-failure tests are an external runner convention.
+`expect` matches the entire ordered `changes` trace by endpoint identifier, excluding tick `-1`. Report mismatches with endpoint, tick, expected and actual values. Tools may generate expectations from traces. External runners handle compilation failures.
 
 ### 9. Diagnostics and tooling
 
-Fault `e` carries diagnostic origins, including the source, tick, and reason. Connection contention records its contributing output ports and affected trit indices. Node outputs retain provenance from their most recent evaluation; connection diagnostics reflect their current drivers. Provenance-only changes do not schedule nodes or change value-based output emissions.
+Faults record source, tick and reason. Contention identifies drivers and trit indices. Node provenance reflects the last evaluation, net provenance the current drivers. Provenance alone never triggers output changes.
 
-Text and visual editors operate on an authored semantic graph containing definitions, instances, hierarchy, connections, port orders, adapters, widths, and endpoints. Layout data occupies a separate sidecar, whose format can be designed with the visual editor. The compiler produces an executable graph with concrete node identities, persistent port states, resolved connections, and source mappings. Graph transformations preserve tick-observable computational stages and authored sharing.
+Editors share the authored graph, including hierarchy, ordered ports, wiring, adapters, widths and endpoints. Store layout separately. Compilation maps source locations to concrete nodes, persistent port states and resolved nets. Transformations must preserve sharing and observable timing.
 
-Conformance tests cover gate truth-table coverage and unknown lifting (including unanimous `z`); width inference; chain routing and fan-out; trit-wise multi-driver resolution; feedback; deterministic queue scheduling; clock edges and register sampling; tick-`-1` initialization; bench-local endpoints; sequential and table tests; namespaces; and runtime observation and diagnostics.
+Conformance tests should check truth-table completeness and unknowns (including unanimous `z`), widths, routing, contention, feedback, scheduling, initialization, clocks, registers, bench isolation, both test modes, namespaces and diagnostics.
 
-Reserved keywords: `gate`, `block`, `with`, `namespace`, `in`, `out`, `register`, `clock`, `input`, `output`, `bench`, `test`, `script`, `expect`, `until`, `import`. `@name` and `$n` are connection syntax.
+Reserved keywords: `gate`, `block`, `with`, `namespace`, `in`, `out`, `register`, `clock`, `input`, `output`, `bench`, `test`, `script`, `expect`, `until`, `import`. The directives `#repeat` and `#assert` reserve only their prefixed forms. `@name` and `$n` are connection syntax.
+
+### 10. Proposal for fault handling and recovery
+
+A short can leave `e` circulating in a latch even after contention ends. Ordinary gates propagate the fault.
+
+- **Continue (default)** propagates and reports faults. Bound each trit's origin history and flag truncation.
+- **Break on fault** pauses after publishing a snapshot with a newly faulted driver or net, including tick `-1`. Report tick, trits and origins. Resume next tick. The same trit can trigger again only after it clears.
+- **Recovery** adds one stage, `|reset, data, fallback| >> recover`. Data and fallback must match widths. Scalar reset `+` selects fallback even for faulted data. `-` or `0` selects data. Reset `e` faults all trits. For `u`, propagate possible faults, preserve agreements and emit `u` elsewhere.
+
+Remove the short first. Place recovery in the feedback path and hold reset until fallback propagates around the loop. Restarting instead preserves circuit timing.
+
+### Appendix A. Core grammar
+
+In this EBNF, braces repeat zero or more times, brackets indicate optional syntax, and quoted terminals are literal tokens. Ignore whitespace and `//` line comments outside quoted tokens. Use decimal unsigned integers for `uint` and §1 identifiers for `id`. Strings use double quotes and keys use single quotes around one character. Escape a delimiter or backslash with a backslash. Quoted trit vectors contain one or more trit symbols without escapes. Inside slice bounds, `::` denotes two colons.
+
+```ebnf
+file       = { definition } ;
+definition = "import" string ";" | "namespace" path "{" file "}"
+           | gate | block | bench | test ;
+path       = id { "::" id } ;
+name       = [ "::" ] path ;
+known      = "+" | "-" | "0" ;
+literal    = known | "u" | "e" | "z" | quotedVector ;
+gate       = "gate" "(" number ")" id "{" row { row } "}" ;
+row        = "(" pattern { "," pattern } ")" ">>" ( known | "z" ) ";" ;
+pattern    = known | "_" ;
+block      = "block" "(" port { "," port } ")" id [ instances ]
+             "{" { wire | assertion } "}" ;
+port       = ( "in" | "out" ) id ":" ( "?" | number ) ;
+instances  = "with" "(" instance { "," instance } ")" ;
+instance   = ( name | "register" "(" literal ")" ) id ;
+assertion  = "#assert" "(" expr comparison expr ")" ";" ;
+comparison = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
+parameter  = "#" id ;
+number     = [ "+" | "-" ] uint | parameter | "#" "(" expr ")" ;
+expr       = term { ( "+" | "-" ) term } ;
+term       = factor { ( "*" | "/" ) factor } ;
+factor     = uint | parameter | "(" expr ")" | ( "+" | "-" ) factor ;
+
+wire       = chain ">>" stage { ">>" stage } ";" ;
+stage      = chain | "@" id ":" widths ;
+widths     = number | "(" number "," number { "," number } ")" ;
+chain      = vector | "|" chain { "," chain } "|" ;
+vector     = primary { slice } { "%" primary { slice } } ;
+primary    = literal | name | "(" vector ")" | "$" uint
+           | "@" id [ "." uint ] | id "." "in" "." member
+           | id "." "out" [ "." member ]
+           | "#repeat" "(" vector "," expr ")" ;
+member     = uint | id ;
+slice      = "[" ( number | [ number ] ":" [ number ] [ ":" [ number ] ] ) "]" ;
+
+bench      = "bench" "(" string ")" [ instances ] "{" { input | io | wire } "}" ;
+input      = "input" "(" key [ "," literal ] ")" id ";" ;
+io         = "clock" "(" number "," number ")" id ";" | "output" "(" string ")" id ";" ;
+test       = "test" "(" string ")" ( table | sequential ) ;
+table      = name "{" case { case } "}" ;
+case       = "(" values ")" ">>" "(" values ")" ";" ;
+values     = literal | "|" literal { "," literal } "|" ;
+sequential = "until" number [ instances ] "{" { io | wire }
+             "script" "{" { event } "}" { io | wire }
+             "expect" "{" { event } "}" "}" ;
+event      = uint ":" id literal ";" ;
+```
+
+Name lookup distinguishes a component stage from a signal reference. A bare `@name` immediately following `>>` declares a chain, with an optional width annotation. Other occurrences reference that declaration. An incoming bundle stage acts as an adapter when it builds new members from the incoming chain, otherwise it connects corresponding destination ports. The semantic rules above restrict valid operands and arities.

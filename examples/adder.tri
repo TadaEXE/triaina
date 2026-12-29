@@ -1,0 +1,58 @@
+gate(1) rot {
+  (-) >> 0;
+  (0) >> +;
+  (+) >> -;
+}
+
+gate(2) hs {
+  (+, +) >> -;
+  (-, -) >> +;
+  (+, -) >> 0;
+  (-, +) >> 0;
+  (+, 0) >> +;
+  (-, 0) >> -;
+  (0, +) >> +;
+  (0, -) >> -;
+  (_, _) >> 0;
+}
+
+gate(3) carry {
+  (+, +, +) >> +;
+  (+, +, 0) >> +;
+  (+, 0, +) >> +;
+  (0, +, +) >> +;
+  (-, -, -) >> -;
+  (-, -, 0) >> -;
+  (-, 0, -) >> -;
+  (0, -, -) >> -;
+  (_, _, _) >> 0;
+}
+
+gate(1) pull_low {
+  (+) >> 0;
+  (_) >> z;
+}
+
+block(in a:1, in b:1, in cin:1, out sum:1, out cout:1)
+full_adder {
+  |a, b| >> hs >> @ab;
+  |@ab.0, cin| >> hs >> sum;
+  |a, b, cin| >> carry >> cout;
+}
+
+// Set a+, b+ and c+ and step twice to let both gate stages settle.
+bench("adder") {
+  input('a') a;
+  input('b') b;
+  input('c') carry_in;
+  output("Sum") sum;
+  output("Carry") carry_out;
+  |a, b, carry_in| >> full_adder >> |sum, carry_out|;
+}
+
+test("full_adder table") full_adder {
+  (|+, 0, -|) >> (|0, 0|);
+  (|+, +, +|) >> (|0, +|);
+  (|-, -, -|) >> (|0, -|);
+  (|+, +, 0|) >> (|-, +|);
+}

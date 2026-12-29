@@ -1,0 +1,13 @@
+[package]
+name = "triaina-cli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "triaina"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+triaina = { path = "../.." }

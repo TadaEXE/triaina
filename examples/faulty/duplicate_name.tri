@@ -1,0 +1,9 @@
+// expect: DuplicateName
+// Rename one of the two definitions.
+gate(1) fixed {
+  (_) >> +;
+}
+
+gate(1) fixed {
+  (_) >> -;
+}

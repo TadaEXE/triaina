@@ -1,0 +1,193 @@
+use crate::common::trit::{StatefulTrit as Trit, TritVector};
+use crate::compiler::ast::*;
+use lalrpop_util::ParseError;
+
+grammar;
+
+extern { type Error = (usize, usize, &'static str); }
+
+Located<T>: Located<T> =
+    <start:@L> <value:T> <end:@R> => Located { range: start..end, value };
+
+match {
+    r"\s+" => { },
+    r"//[^\r\n]*" => { },
+    _,
+}
+
+GateKw = "gate";
+BlockKw = "block";
+WithKw = "with";
+NamespaceKw = "namespace";
+InKw = "in";
+OutKw = "out";
+RegisterKw = "register";
+ClockKw = "clock";
+InputKw = "input";
+OutputKw = "output";
+BenchKw = "bench";
+TestKw = "test";
+ScriptKw = "script";
+ExpectKw = "expect";
+UntilKw = "until";
+ImportKw = "import";
+
+pub Trit: Trit = {
+    "+" => Trit::Positive,
+    "-" => Trit::Negative,
+    "0" => Trit::Zero,
+    "u" => Trit::Unknown,
+    "z" => Trit::HighZ,
+    "e" => Trit::Error,
+};
+
+pub TritVector: TritVector =
+    <trits:Value> => TritVector { trits };
+
+Scalar: Trit = <l:@L> <value:Value> <r:@R> =>?
+    match value.as_slice() {
+        [one] => Ok(*one),
+        _ => Err(ParseError::User{error:(l,r,"Expected a single trit")}),
+    };
+
+GatePatternValue: GatePattern = {
+    "_" => GatePattern::Wildcard,
+    <Scalar> => GatePattern::Trit(<>),
+};
+
+PatternSyntax: Vec<Located<GatePattern>> =
+    "(" <mut p:(<Located<GatePatternValue>> ",")*> <s:Located<GatePatternValue>> ")" => {
+        p.push(s);
+        p
+    };
+
+pub GatePattern: Vec<GatePattern> =
+    <p:PatternSyntax> => p.into_iter().map(|item| item.value).collect();
+
+Row: RowSyntax =
+    <pattern:PatternSyntax> ">>" <output:Located<Scalar>> ";" => RowSyntax { pattern, output };
+
+pub GateRow: GateRow = <row:Row> => GateRow {
+    pattern: row.pattern.into_iter().map(|item| item.value).collect(),
+    output: row.output.value,
+};
+
+Identifier: String =
+    <name:r"[a-zA-Z_][a-zA-Z0-9_]*"> => name.to_owned();
+
+Integer: u32 =
+    <start:@L> <digits:r"[1-9][0-9]*"> <end:@R> =>?
+        digits.parse().map_err(|_| ParseError::User { error: (start, end, "Integer exceeds the supported 32-bit range") });
+
+pub Gate: Gate =
+    GateKw "(" <arity:Located<Number>> ")" <identifier:Located<Identifier>>
+    "{" <rows:Located<Row>+> "}" => Gate { arity, identifier, rows };
+
+pub Declaration: Located<Gate> = Located<Gate>;
+
+List<T>: Vec<T> = <mut v:(<T> ",")*> <last:T> => { v.push(last); v };
+Nat: u32 = { "0" => 0, Integer };
+Path: String = <first:Identifier> <tail:("::" <Identifier>)*> =>
+    std::iter::once(first).chain(tail).collect::<Vec<_>>().join("::");
+Name: String = { Path, "::" <p:Path> => format!("::{p}") };
+StringToken: String = <s:r#""([^"\\]|\\["\\])*""#> =>
+    s[1..s.len()-1].replace("\\\"", "\"").replace("\\\\", "\\");
+Quoted: String = <s:r"'([^'\\]|\\['\\])+'"> =>
+    s[1..s.len()-1].replace("\\'", "'").replace("\\\\", "\\");
+Key: char = <l:@L> <s:Quoted> <r:@R> =>? s.chars().next().filter(|_|s.chars().count()==1)
+    .ok_or(ParseError::User{error:(l,r,"Expected one input key")});
+Value: Value = {
+    <v:Trit> => vec![v],
+    <l:@L> <s:Quoted> <r:@R> =>? s.chars().map(Trit::from_symbol).collect::<Option<Vec<_>>>()
+        .ok_or(ParseError::User{error:(l,r,"Invalid trit vector")}),
+};
+Factor: Expr = {
+    <n:Nat> => Expr::Number(n.into()), "#" <p:Identifier> => Expr::Param(p),
+    "(" <Expr> ")", "+" <Factor>, "-" <v:Factor> => Expr::Binary(Box::new(Expr::Number(0)), '-', Box::new(v)),
+};
+Term: Expr = {
+    Factor,
+    <a:Term> "*" <b:Factor> => Expr::Binary(Box::new(a),'*',Box::new(b)),
+    <a:Term> "/" <b:Factor> => Expr::Binary(Box::new(a),'/',Box::new(b)),
+};
+Expr: Expr = {
+    Term,
+    <a:Expr> "+" <b:Term> => Expr::Binary(Box::new(a),'+',Box::new(b)),
+    <a:Expr> "-" <b:Term> => Expr::Binary(Box::new(a),'-',Box::new(b)),
+};
+Number: Expr = {
+    <v:Nat> => Expr::Number(v.into()), "-" <v:Nat> => Expr::Number(-i64::from(v)),
+    "+" <v:Nat> => Expr::Number(v.into()),
+    "#" <p:Identifier> => Expr::Param(p), "#" "(" <Expr> ")",
+};
+Widths: Vec<Expr> = { <n:Number> => vec![n], "(" <List<Number>> ")" };
+Member: String = {Identifier, <n:Nat> => n.to_string()};
+Primary: Signal = {
+    <v:Value> => Signal::Literal(v),
+    <n:Name> => Signal::Name(n),
+    <n:Identifier> "." "in" "." <m:Member> => Signal::Name(format!("{n}.in.{m}")),
+    <n:Identifier> "." "out" <m:("." <Member>)?> => Signal::Name(format!("{n}.out.{}",m.unwrap_or_default())),
+    "$" <i:Nat> => Signal::Member(i),
+    "@" <n:Identifier> <i:("." <Nat>)?> <w:(":" <Widths>)?> => Signal::Label(n,i,w.unwrap_or_default()),
+    "(" <Vector> ")",
+    "#repeat" "(" <v:Vector> "," <n:Expr> ")" => Signal::Repeat(Box::new(v),n),
+};
+Selection: Slice = {
+    "[" <n:Number> "]" => Slice::Index(n),
+    "[" <l:Number?> ":" <h:Number?> <s:(":" <Number?>)?> "]" => Slice::Range(l,h,s.flatten()),
+    "[" <l:Number?> "::" <s:Number?> "]" => Slice::Range(l,None,s),
+};
+Part: Signal = <mut v:Primary> <s:Selection*> => {
+    for slice in s { v=Signal::Slice(Box::new(v),slice); } v
+};
+Vector: Signal = <first:Part> <tail:("%" <Part>)*> => if tail.is_empty() {first}
+    else {Signal::Concat(std::iter::once(first).chain(tail).collect())};
+Chain: Signal = {Vector, "|" <v:List<Chain>> "|" => Signal::Bundle(v)};
+Wire: Statement = <first:Chain> <tail:(">>" <Chain>)+> ";" =>
+    Statement::Wire(std::iter::once(first).chain(tail).collect());
+Direction: bool = { "in" => true, "out" => false };
+Width: Option<Expr> = { "?"=>None, <n:Number>=>Some(n) };
+Port: Port = <is_input:Direction> <name:Identifier> ":" <width:Width> => Port{input:is_input,name,width};
+Instance: Instance = {
+    <n:Name> => Instance::Block(n),
+    "register" "(" <v:Value> ")" => Instance::Register(v),
+};
+Binding: (Instance,String) = <i:Instance> <s:Identifier> => (i,s);
+Instances: Vec<(Instance,String)> = "with" "(" <List<Binding>> ")";
+Comparison: String = <op:Operator> => op.to_owned();
+Operator = { "==","!=","<","<=",">",">=" };
+BlockStatement: Statement = {
+    Wire,
+    "#assert" "(" <a:Expr> <op:Comparison> <b:Expr> ")" ";" => Statement::Assert(a,op,b),
+};
+IO: Statement = {
+    Wire,
+    "output" "(" <label:StringToken> ")" <n:Identifier> ";" => Statement::Output(label,n),
+    "clock" "(" <p:Number> "," <d:Number> ")" <n:Identifier> ";" => Statement::Clock(p,d,n),
+};
+BenchStatement: Statement = {
+    IO,
+    "input" "(" <key:Key> <initial:("," <Value>)?> ")" <n:Identifier> ";" =>
+        Statement::Input(key,n,initial.unwrap_or_else(||vec![Trit::Zero])),
+};
+Event: Event = <tick:Nat> ":" <name:Identifier> <value:Value> ";" => Event{tick,name,value};
+Script: Statement = "script" "{" <v:Event*> "}" => Statement::Script(v);
+Expect: Statement = "expect" "{" <v:Event*> "}" => Statement::Expect(v);
+Values: Vec<Value> = { <v:Value> => vec![v], "|" <List<Value>> "|" };
+Case: (Vec<Value>,Vec<Value>) = "(" <a:Values> ")" ">>" "(" <b:Values> ")" ";" => (a,b);
+Definition: Definition = {
+    <g:Gate> => Definition::Gate(g),
+    "block" "(" <ports:List<Port>> ")" <n:Identifier> <i:Instances?> "{" <s:Located<BlockStatement>*> "}" =>
+        Definition::Block(n,ports,Body{instances:i.unwrap_or_default(),statements:s}),
+    "bench" "(" <n:StringToken> ")" <i:Instances?> "{" <s:Located<BenchStatement>*> "}" =>
+        Definition::Bench(n,Body{instances:i.unwrap_or_default(),statements:s}),
+    "namespace" <n:Path> "{" <s:File> "}" => Definition::Namespace(n,s),
+    "import" <n:StringToken> ";" => Definition::Import(n),
+    "test" "(" <n:StringToken> ")" <b:Name> "{" <rows:Case+> "}" => Definition::Table(n,b,rows),
+    "test" "(" <n:StringToken> ")" "until" <t:Number> <i:Instances?> "{"
+        <mut a:Located<IO>*> <script:Located<Script>> <b:Located<IO>*> <expect:Located<Expect>> "}" => {
+        a.push(script); a.extend(b); a.push(expect);
+        Definition::Sequential(n,t,Body{instances:i.unwrap_or_default(),statements:a})
+    },
+};
+pub File: Vec<Located<Definition>> = Located<Definition>*;

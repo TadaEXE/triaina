@@ -1,0 +1,32 @@
+// Try :watch and edit lib/logic.tri to reload an imported gate.
+import "lib/logic.tri";
+
+block(in data:1, out first:1, out second:1)
+pipeline {
+  data >> logic::negate >> @stage;
+  @stage >> first;
+  @stage >> logic::negate >> second;
+}
+
+bench("pipeline") {
+  input('d', +) data;
+  output("First") first;
+  output("Second") second;
+  data >> pipeline >> |first, second|;
+}
+
+test("one tick per gate") until 3 {
+  output("First") first;
+  output("Second") second;
+  script {
+    0: data +;
+    2: data -;
+  }
+  data >> pipeline >> |first, second|;
+  expect {
+    0: first -;
+    1: second +;
+    2: first +;
+    3: second -;
+  }
+}

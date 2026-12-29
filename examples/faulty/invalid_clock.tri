@@ -1,0 +1,5 @@
+// expect: Wiring: Clock phases
+// A 50% duty cycle needs an even period.
+bench("fractional phase") {
+  clock(3, 50) clk;
+}

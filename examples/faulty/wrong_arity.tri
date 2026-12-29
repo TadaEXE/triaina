@@ -1,0 +1,5 @@
+// expect: InvalidArity
+// Each row needs two pattern positions.
+gate(2) short_row {
+  (_) >> +;
+}

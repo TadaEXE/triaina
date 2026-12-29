@@ -1,0 +1,6 @@
+// expect: Width
+// Use z % data to supply the missing lane explicitly.
+block(in data:2, out result:3)
+too_short {
+  data >> result;
+}

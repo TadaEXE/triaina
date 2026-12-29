@@ -1,0 +1,34 @@
+// A feedback loop stores the last nonzero command. Try s+, s0, s-.
+gate(2) hold {
+  (+, _) >> +;
+  (-, _) >> -;
+  (0, +) >> +;
+  (0, -) >> -;
+  (0, 0) >> 0;
+}
+
+block(in command:1, out q:1)
+latch {
+  |command, q| >> hold >> q;
+}
+
+bench("latch") {
+  input('s') command;
+  output("Q") q;
+  command >> latch >> q;
+}
+
+test("hold between changes") until 5 {
+  output("Q") q;
+  script {
+    0: command +;
+    1: command 0;
+    3: command -;
+    4: command 0;
+  }
+  command >> latch >> q;
+  expect {
+    0: q +;
+    3: q -;
+  }
+}

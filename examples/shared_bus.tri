@@ -1,0 +1,21 @@
+// Set a+ and b- to short the net. Release b with bz to recover.
+block(in a:1, in b:1, out bus:1)
+shared {
+  a >> bus;
+  b >> bus;
+}
+
+bench("shared bus") {
+  input('a', z) left;
+  input('b', z) right;
+  output("Bus") bus;
+  |left, right| >> shared >> bus;
+}
+
+test("release, agreement and contention") shared {
+  (|z, z|) >> (u);
+  (|z, 0|) >> (0);
+  (|+, +|) >> (+);
+  (|+, -|) >> (e);
+  (|0, u|) >> (u);
+}
