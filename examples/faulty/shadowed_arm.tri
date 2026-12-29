@@ -1,0 +1,6 @@
+// expect: DuplicatePattern
+// Move the explicit row above the wildcard.
+gate(1) shadowed {
+  (_) >> 0;
+  (+) >> +;
+}

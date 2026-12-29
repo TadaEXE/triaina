@@ -1,0 +1,8 @@
+// expect: UnknownName
+// Replace the misspelled stage with logic::negate.
+import "../lib/logic.tri";
+
+block(in data:1, out q:1)
+invert {
+  data >> logic::negat >> q;
+}

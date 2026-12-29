@@ -1,0 +1,22 @@
+// Enter d+0- or d-++ to change all three lanes at once.
+block(in data:#n, out padded:#m, out low:1)
+reverse_pad {
+  #assert(#m >= #n);
+  data >> @bus:#n;
+  #repeat('z', #m - #n) % @bus.0[::-1] >> padded;
+  @bus.0[0] >> low;
+}
+
+bench("vectors") {
+  input('d', '+0-') data;
+  output("Reversed") reversed;
+  output("Low") low;
+  data >> reverse_pad >> @pair:(5, 1) >> |reversed, low|;
+}
+
+// Released padding resolves to unknown. Equal widths need no padding.
+test("specialize per row") reverse_pad {
+  ('+0-') >> (|'uu-0+', -|);
+  ('-+') >> (|'+-', +|);
+  (0) >> (|'u0', 0|);
+}

@@ -98,3 +98,33 @@ impl TryFrom<StatefulTrit> for ConnectionTrit {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TritVector {
+    pub trits: Vec<StatefulTrit>,
+}
+
+impl StatefulTrit {
+    pub fn from_symbol(c: char) -> Option<Self> {
+        Some(match c {
+            '-' => Self::Negative,
+            '0' => Self::Zero,
+            '+' => Self::Positive,
+            'u' => Self::Unknown,
+            'z' => Self::HighZ,
+            'e' => Self::Error,
+            _ => return None,
+        })
+    }
+
+    pub fn symbol(self) -> char {
+        match self {
+            Self::Negative => '-',
+            Self::Zero => '0',
+            Self::Positive => '+',
+            Self::Unknown => 'u',
+            Self::HighZ => 'z',
+            Self::Error => 'e',
+        }
+    }
+}

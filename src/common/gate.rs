@@ -1,32 +1,18 @@
-use std::collections::HashMap;
+//! Validated, single-position gate logic. The caller applies it per vector position.
+use super::trit::{ConnectionTrit, LogicalTrit, StatefulTrit};
 
-use crate::common::trit::{LogicalTrit, StatefulTrit};
-
-#[derive(Debug)]
-pub struct Gate {
-    pub identifier: String,
-    pub arity: usize,
-    pub rows: Vec<GateRow>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateOutput {
+    Drive(LogicalTrit),
+    Release,
 }
 
-#[derive(Debug, Clone)]
-pub struct GateRow {
-    pub arity: usize,
-    pub pattern: Vec<GateRowPattern>,
-    pub result: LogicalTrit,
-}
-
-impl GateRow {
-    pub fn wildcard_count(self) -> usize {
-        let mut i = 0;
-        for p in self.pattern {
-            match p {
-                GateRowPattern::Trit(_) => (),
-                GateRowPattern::Wildcard => i += 1,
-            }
+impl From<GateOutput> for StatefulTrit {
+    fn from(value: GateOutput) -> Self {
+        match value {
+            GateOutput::Drive(trit) => trit.into(),
+            GateOutput::Release => Self::HighZ,
         }
-
-        i
     }
 }
 
@@ -36,121 +22,132 @@ pub enum GateRowPattern {
     Wildcard,
 }
 
-#[derive(Debug)]
-struct TruthTableRow {
-    pub pattern: Vec<LogicalTrit>,
-    pub result: StatefulTrit,
-}
-
-impl TruthTableRow {
-    pub fn get_matches(self, grp: Vec<GateRowPattern>) -> Vec<usize> {
-        let mut result = Vec::new();
-        let mut i = 0;
-
-        for p in grp {
-            match p {
-                GateRowPattern::Trit(lt) => {
-                    if lt == self.pattern[i] {
-                        result.push(i);
-                    }
-                }
-                GateRowPattern::Wildcard => (),
-            }
-            i += 1;
-        }
-
-        result
-    }
-
-    pub fn check_wildcard_full_match(self, grp: Vec<GateRowPattern>) -> Option<Vec<usize>> {
-        let mut i = 0;
-        let mut result = Vec::new();
-
-        for p in grp {
-            match p {
-                GateRowPattern::Trit(lt) => {
-                    if lt != self.pattern[i] {
-                        return None;
-                    }
-                }
-                GateRowPattern::Wildcard => result.push(i),
-            }
-            i += 1;
-        }
-
-        Some(result)
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum TruthTableError {
-    InvalidArity { expected: usize, actual: usize },
+    InvalidArity,
+    ResourceLimit,
     DuplicatePattern,
-    OverlappingPattern,
-    TableFull,
+    IncompleteTable,
 }
 
+/// Entries use base-three indices in declaration order (-, 0, +).
+#[derive(Debug)]
 pub struct TruthTable {
-    pub arity: usize,
-    pub table: HashMap<Vec<LogicalTrit>, LogicalTrit>,
-    rows: Vec<TruthTableRow>,
-    space_map: Vec<u8>,
+    arity: u32,
+    entries: Vec<GateOutput>,
 }
 
-impl TruthTable {
-    pub fn new(arity: usize) -> Self {
-        Self {
-            arity,
-            table: HashMap::new(),
-            rows: Vec::new(),
-            space_map: vec![3; arity],
+fn digit(trit: LogicalTrit) -> usize {
+    match trit {
+        LogicalTrit::Negative => 0,
+        LogicalTrit::Zero => 1,
+        LogicalTrit::Positive => 2,
+    }
+}
+
+// Depth is bounded by the checked 3^arity table size. Visit only matching entries.
+fn visit(pattern: &[GateRowPattern], index: usize, f: &mut impl FnMut(usize)) {
+    match pattern.split_first() {
+        None => f(index),
+        Some((GateRowPattern::Trit(t), rest)) => visit(rest, index * 3 + digit(*t), f),
+        Some((GateRowPattern::Wildcard, rest)) => {
+            for d in 0..3 {
+                visit(rest, index * 3 + d, f);
+            }
         }
     }
+}
 
-    pub fn add_row(self, row: GateRow) -> Result<(), TruthTableError> {
-        if row.pattern.len() != self.arity {
-            return Err(TruthTableError::InvalidArity {
-                expected: self.arity,
-                actual: row.pattern.len(),
+pub struct TableBuilder {
+    arity: u32,
+    entries: Vec<Option<GateOutput>>,
+    remaining: usize,
+}
+
+impl TableBuilder {
+    pub fn new(arity: u32, max_entries: u32) -> Result<Self, TruthTableError> {
+        if arity == 0 {
+            return Err(TruthTableError::InvalidArity);
+        }
+        let count = 3u32
+            .checked_pow(arity)
+            .filter(|&n| n <= max_entries)
+            .ok_or(TruthTableError::ResourceLimit)? as usize;
+        let mut entries = Vec::new();
+        entries
+            .try_reserve_exact(count)
+            .map_err(|_| TruthTableError::ResourceLimit)?;
+        entries.resize(count, None);
+        Ok(Self {
+            arity,
+            entries,
+            remaining: count,
+        })
+    }
+
+    pub fn add_row(
+        &mut self,
+        pattern: &[GateRowPattern],
+        result: GateOutput,
+    ) -> Result<(), TruthTableError> {
+        if pattern.len() != self.arity as usize {
+            return Err(TruthTableError::InvalidArity);
+        }
+        let before = self.remaining;
+        if before > 0 {
+            visit(pattern, 0, &mut |index| {
+                if self.entries[index].is_none() {
+                    self.entries[index] = Some(result);
+                    self.remaining -= 1;
+                }
             });
         }
-
-        if row.clone().wildcard_count() > 0 {
-            let fills = Vec::new();
-            let fills = Self::create_all_possible_wildcard_fills(row.pattern, 0, &fills);
-            // convert fills to Vec<Vec<LogicalTrit>>
+        if before == self.remaining && !pattern.contains(&GateRowPattern::Wildcard) {
+            return Err(TruthTableError::DuplicatePattern);
         }
-
         Ok(())
     }
 
-    fn create_all_possible_wildcard_fills(
-        grp: Vec<GateRowPattern>,
-        i: usize,
-        results: &Vec<Vec<GateRowPattern>>,
-    ) -> Vec<Vec<GateRowPattern>> {
-        if i == grp.len() {
-            return results.to_vec();
-        }
+    pub fn finish(self) -> Result<TruthTable, TruthTableError> {
+        let entries = self
+            .entries
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or(TruthTableError::IncompleteTable)?;
+        Ok(TruthTable {
+            arity: self.arity,
+            entries,
+        })
+    }
+}
 
-        if grp[i] == GateRowPattern::Wildcard {
-            let mut nres = Vec::new();
-            for r in results {
-                let mut tmp = r.to_owned();
-                tmp[i] = GateRowPattern::Trit(LogicalTrit::Zero);
-                nres.push(tmp.clone());
-                tmp[i] = GateRowPattern::Trit(LogicalTrit::Negative);
-                nres.push(tmp.clone());
-                tmp[i] = GateRowPattern::Trit(LogicalTrit::Positive);
-                nres.push(tmp.clone());
-            }
-            nres
-        } else {
-            Self::create_all_possible_wildcard_fills(grp, i + 1, &results)
-        }
+impl TruthTable {
+    pub fn arity(&self) -> u32 {
+        self.arity
     }
 
-    fn get_availability(self, pattern: Vec<GateRowPattern>) {
-        for row in self.rows {}
+    pub fn evaluate(&self, inputs: &[ConnectionTrit]) -> Result<StatefulTrit, TruthTableError> {
+        if inputs.len() != self.arity as usize {
+            return Err(TruthTableError::InvalidArity);
+        }
+        if inputs.contains(&ConnectionTrit::Error) {
+            return Ok(StatefulTrit::Error);
+        }
+        let pattern: Vec<_> = inputs
+            .iter()
+            .map(|&input| match LogicalTrit::try_from(input) {
+                Ok(trit) => GateRowPattern::Trit(trit),
+                Err(()) => GateRowPattern::Wildcard,
+            })
+            .collect();
+        let mut result = None;
+        visit(&pattern, 0, &mut |index| {
+            let value = self.entries[index].into();
+            result = Some(match result {
+                Some(previous) if previous != value => StatefulTrit::Unknown,
+                _ => value,
+            });
+        });
+        Ok(result.unwrap_or(StatefulTrit::Unknown))
     }
 }

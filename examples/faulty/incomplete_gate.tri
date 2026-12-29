@@ -1,0 +1,6 @@
+// expect: IncompleteTable
+// Add a row for zero or a final wildcard.
+gate(1) missing_zero {
+  (-) >> +;
+  (+) >> -;
+}

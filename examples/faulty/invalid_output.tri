@@ -1,0 +1,5 @@
+// expect: InvalidOutput
+// A gate row can drive a known trit or release with z.
+gate(1) forced_fault {
+  (_) >> e;
+}

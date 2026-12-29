@@ -1,0 +1,43 @@
+gate(2) counter_logic {
+  (-, _) >> 0;
+  (0, -) >> -;
+  (0, 0) >> 0;
+  (0, +) >> +;
+  (+, -) >> 0;
+  (+, 0) >> +;
+  (+, +) >> -;
+}
+
+block(in t:1, in clk:1, out q:1)
+counter
+with(register(0) state) {
+  |t, state.out| >> counter_logic >> state.in.0;
+  clk >> state.in.1;
+  state.out >> q;
+}
+
+bench("count") with(counter ff) {
+  input('t') t_key;
+  clock(50, 50) sys_clk;
+  output("Q") q_out;
+
+  t_key >> ff.in.t;
+  sys_clk >> ff.in.clk;
+  ff.out.q >> q_out;
+}
+
+test("counter steps") until 100 with(counter ff) {
+  clock(50, 50) sys_clk;
+  output("Q") q_out;
+  script {
+    0:  t 0;
+    20: t +;
+    45: t 0;
+  }
+  t >> ff.in.0;
+  sys_clk >> ff.in.1;
+  ff.out >> q_out;
+  expect {
+    25: q_out +;
+  }
+}

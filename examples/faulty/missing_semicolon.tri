@@ -1,0 +1,5 @@
+// expect: Syntax
+// Terminate the gate row with a semicolon.
+gate(1) unfinished {
+  (_) >> 0
+}

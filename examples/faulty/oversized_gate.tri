@@ -1,0 +1,5 @@
+// expect: ResourceLimit
+// Even one wildcard row would require 3^13 table entries.
+gate(13) too_large {
+  (_, _, _, _, _, _, _, _, _, _, _, _, _) >> 0;
+}

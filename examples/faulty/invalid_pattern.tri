@@ -1,0 +1,5 @@
+// expect: InvalidPattern
+// Unknown inputs are handled by substitution. Use _ here.
+gate(1) unknown_arm {
+  (u) >> 0;
+}

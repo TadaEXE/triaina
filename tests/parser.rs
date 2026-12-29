@@ -1,4 +1,4 @@
-use triaina::common::trit::{StatefulTrit, TritVector};
+use triaina::common::trit::StatefulTrit;
 use triaina::compiler::ast::*;
 use triaina::compiler::parser::grammar;
 
@@ -21,11 +21,17 @@ fn parse_trit_states() {
 #[test]
 fn parse_gate_pattern() {
     let gate_pattern = grammar::GatePatternParser::new().parse("(+)").unwrap();
-    assert_eq!(gate_pattern, vec![GatePattern::Trit(StatefulTrit::Positive)]);
+    assert_eq!(
+        gate_pattern,
+        vec![GatePattern::Trit(StatefulTrit::Positive)]
+    );
     let gate_pattern = grammar::GatePatternParser::new().parse("(+, _)").unwrap();
     assert_eq!(
         gate_pattern,
-        vec![GatePattern::Trit(StatefulTrit::Positive), GatePattern::Wildcard]
+        vec![
+            GatePattern::Trit(StatefulTrit::Positive),
+            GatePattern::Wildcard
+        ]
     );
     let gate_pattern = grammar::GatePatternParser::new()
         .parse("(_, 0, _)")
@@ -46,7 +52,10 @@ fn parse_gate_row() {
     assert_eq!(
         gate_row,
         GateRow {
-            pattern: vec![GatePattern::Trit(StatefulTrit::Positive), GatePattern::Wildcard],
+            pattern: vec![
+                GatePattern::Trit(StatefulTrit::Positive),
+                GatePattern::Wildcard
+            ],
             output: StatefulTrit::HighZ
         }
     );

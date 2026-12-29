@@ -1,0 +1,6 @@
+// expect: Wiring: Recursive
+// A block cannot instantiate itself. Use a gate for feedback.
+block(in a:1, out q:1)
+recurse {
+  a >> recurse >> q;
+}

@@ -1,0 +1,27 @@
+// Try a+ and b- together. The first matching row wins.
+gate(2) priority {
+  (+, _) >> +;
+  (_, -) >> -;
+  (_, _) >> 0;
+}
+
+block(in a:1, in b:1, out result:1)
+choose {
+  |a, b| >> priority >> result;
+}
+
+bench("priority") {
+  input('a') a;
+  input('b', -) b;
+  output("Result") result;
+  |a, b| >> choose >> result;
+}
+
+test("wildcard precedence and unknowns") choose {
+  (|+, -|) >> (+);
+  (|0, -|) >> (-);
+  (|-, +|) >> (0);
+  (|+, u|) >> (+);
+  (|u, -|) >> (u);
+  (|+, e|) >> (e);
+}

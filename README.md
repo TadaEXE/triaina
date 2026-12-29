@@ -13,11 +13,124 @@ cargo build --locked
 
 ## Run
 
-Triaina currently builds as a library. There is no CLI for running circuit files yet.
-To see how a short circuit takes precedence over an unknown driver, run the focused runtime test.
+The native CLI builds as `target/debug/triaina`. From the repository root, try
 
 ```bash
-cargo test --locked --test runtime faults_and_shorts_take_priority_over_unknowns
+cargo run -- check examples/counter.tri
+cargo run -- run examples/counter.tri --ticks 101 --at 20:t+ --at 45:t0
+cargo run -- test examples/adder.tri
+```
+
+The counter starts at zero and changes on the first rising edge. Each record
+contains the completed tick, output label and resolved value.
+
+```text
+-1 Q 0
+25 Q +
+```
+
+- `check FILE` loads relative imports and compiles the program without simulation.
+- `run FILE` emits initialization and advances one tick by default. Use
+  `--bench NAME` to select among benches, `--ticks N` to execute ticks 0 through
+  N−1, and `--every-step` to include unchanged values. Repeat `--at TICK:KEYVALUE`
+  to schedule inputs. Use `--hz N` to pace tick starts at up to N per second.
+  Diagnostics go to stderr.
+- `test FILE` runs table and sequential tests, returning failure on mismatch.
+  `--limit N` bounds ticks per row or sequential test (default 1,000,000).
+
+### Example circuits
+
+Every top-level file in [examples/](examples/) includes a bench and tests.
+Use `cargo run -- tui examples/wildcards.tri` to explore a circuit or
+`cargo run -- test examples/wildcards.tri` to check its behavior.
+
+| Example | What to try |
+| --- | --- |
+| [Wildcards](examples/wildcards.tri) | Enter `a+` and `b-`, then `:s`. The first matching arm wins. |
+| [Full adder](examples/adder.tri) | Compare sum and carry after one and two ticks. |
+| [Counter](examples/counter.tri) | Watch a register sample on rising clock edges. |
+| [Latch](examples/latch.tri) | Step after `s+`, then after `s0`. The feedback loop holds its value. |
+| [Shared bus](examples/shared_bus.tri) | Drive opposite values to produce a runtime fault, then release one driver. |
+| [Vectors](examples/vectors.tri) | Reverse a vector and pad with released trits. |
+| [Adapter](examples/adapter.tri) | Follow the duplicated middle lane in `:graph`. |
+| [Pipeline](examples/pipeline.tri) | Enable `:watch` and edit the imported [gate](examples/lib/logic.tri). |
+
+The [faulty examples](examples/faulty/) each demonstrate a compile error.
+Run `cargo run -- check examples/faulty/shadowed_arm.tri` to see an explicit
+arm rejected after a wildcard. The first comment identifies the expected
+diagnostic. Run `cargo test -p triaina-cli --test cli examples` to verify both
+the working examples and the expected failures.
+
+### Terminal dashboard
+
+```bash
+cargo run -- tui examples/counter.tri
+```
+
+The dashboard opens paused at tick `-1`. Type `t+` and press **Enter**.
+The input appears under **NEXT**. Press **Tab** to commit it at tick 0,
+then type `:25` and press **Enter**. At tick 25, the first rising clock edge
+changes `Q` to `+`. The trace shows the latest tick on the right.
+
+| Control | Action |
+| --- | --- |
+| Space or F5 | Run or pause. Continuous playback defaults to 10 Hz. |
+| `:hz` or `:hz N` | Show the current rate or set it without pausing. For example, `:hz 50` targets 50 ticks per second. |
+| Tab, `:step` or `:s` | Advance one tick. |
+| `:advance N` or `:N` | Advance N ticks. Space interrupts a long advance. |
+| `:show` or `:ls` | Pause and inspect connected inputs, full output vectors and fault locations. |
+| F2 or `:graph` | Toggle the live circuit graph without changing playback. |
+| `:reload` | Recompile the entry file and its imports from disk. |
+| `:watch` | Toggle automatic reload on save. Watching starts off. |
+| `:reset` or `:r` | Return to initialization and clear queued manual inputs. |
+| F1, `:help` or `:?` | Pause and show input keys, trace symbols and shortcuts. |
+| ↑ / ↓ | Recall previous entries or scroll an open panel. |
+| PgUp / PgDn | Scroll signals. Hold Shift to scroll activity. |
+| Esc | Close a panel, clear the command bar or pause playback. |
+| `:quit` or `:q` | Exit and restore the terminal. |
+
+Press Enter after input records and colon commands. Use `--hz N` at startup or `:hz N` during a session to pace both playback and multi-tick advances. Rates must be whole numbers from 1 to 1,000,000,000 Hz. The dashboard retains the most recent
+160 ticks and 160 activity records. Use a terminal at least 42 columns wide
+and 13 rows tall. At 80 × 24 the shortcut panel is visible on the counter.
+
+`run FILE --interactive` opens the same dashboard when stdin and stdout are
+terminals. With redirected I/O it accepts line commands and prints plain text.
+For example, try `printf 't+\n:26\n:ls\n:q\n' | cargo run -- run examples/counter.tri --interactive`.
+
+### Live graph
+
+Type `:graph` in the dashboard. Each junction shows the contributing drivers
+on the left, the resolved trit in the middle and the consumers on the right.
+Branches represent shared wiring. Each vector lane has its own trit index.
+The selected driver's source location appears below the graph.
+
+Use ↑/↓ to select a branch, → to follow a gate or register to its output, and
+← to retrace your path. PgUp/PgDn move five rows. Step with Tab or run with
+Space as usual. F2 or `:graph` returns to the dashboard. The graph shows the
+flattened executable circuit, so transparent wiring adds no nodes.
+
+### Reloading source files
+
+Use `:reload` once or enable `:watch` to poll the entry file and its imports
+every 150 ms. Reload begins after one unchanged poll following an edit.
+Both commands also work in line-based interactive sessions.
+
+Successful reloads keep the bench name, rate and scheduled `--at` records.
+The simulation pauses at tick -1 with fresh state, history and graph.
+If compilation fails, the selected bench disappears or scheduled inputs become
+invalid, the previous simulation stays active. Use `:ls` to read the diagnostic.
+Save a fix while watching or run `:reload` again to retry.
+
+## Workspace
+
+The root library compiles in-memory documents and runs simulations. The CLI
+owns files and terminal I/O. See [architecture notes](ARCHITECTURE.md) for
+current limits and planned editor features. The LSP and Wasm adapters are stubs.
+Check the portable targets with
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo build --locked --target wasm32-unknown-unknown -p triaina -p triaina-lsp -p triaina-wasm
 ```
 
 ## Tests
@@ -25,7 +138,7 @@ cargo test --locked --test runtime faults_and_shorts_take_priority_over_unknowns
 Run the full suite, including the parser and runtime integration tests.
 
 ```bash
-cargo test --locked
+cargo test --workspace --locked
 ```
 
 ## Triaina — Language Specification
