@@ -157,9 +157,9 @@ fn execute(mut args: impl Iterator<Item = String>) -> Result<()> {
             let mut failed = 0;
             for (name, plan) in &program.tests {
                 match run_test(plan, limit) {
-                    Ok(()) => println!("ok {name}"),
+                    Ok(()) => println!("[OK] {name}"),
                     Err(e) => {
-                        eprintln!("FAILED {name}: {e}");
+                        eprintln!("[FAILED] {name}: {e}");
                         failed += 1
                     }
                 }
